@@ -1,12 +1,11 @@
 # Surveillance des offres V.I.E
 
-`check_offers.py` interroge l'API Business France (Civiweb) et envoie un e-mail
-à chaque nouvelle offre V.I.E / V.I.A correspondant aux critères de `PAYLOAD`.
-Les offres déjà vues sont stockées dans `seen_ids.txt`.
+`check_offers.py` interroge l'API du site Mon V.I.E / V.I.A de Business France
+et envoie un e-mail à chaque nouvelle offre V.I.E / V.I.A correspondant aux
+critères de `PAYLOAD`. Les offres déjà vues sont stockées dans `seen_ids.txt`.
 
-Depuis le 30/11/2026, l'API bloque les serveurs GitHub (`403 Ip Forbidden`) :
-la surveillance tourne donc **en local sur Windows**. Le workflow GitHub reste
-disponible en lancement manuel uniquement.
+La surveillance tourne **en local sur Windows** (tâche planifiée). Le workflow
+GitHub reste disponible en lancement manuel uniquement.
 
 ## Installation sur Windows
 

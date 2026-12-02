@@ -41,7 +41,13 @@ def load_env_file(path):
 
 load_env_file(ENV_FILE)
 
-API_URL = "https://civiweb-api-prd.azurewebsites.net/api/Offers/search"
+# Depuis le 30/11/2026, l'ancienne adresse
+# (civiweb-api-prd.azurewebsites.net) répond « 403 Ip Forbidden » : le site
+# appelle désormais celle-ci. Modifiable via API_URL dans .env.
+API_URL = (
+    os.environ.get("API_URL")
+    or "https://api-mon-vie-via.businessfrance.fr/api/Offers/search"
+)
 API_KEY = os.environ.get(
     "API_KEY", "l+KwpoLPiXlsjxNT/NQ2iOFz8+iuygxAODs9FeAEWYM="
 )
@@ -248,7 +254,12 @@ def fetch_offers():
       time.sleep(NETWORK_RETRY_DELAY)
       continue
     resp.raise_for_status()
-    return resp.json().get("result", [])
+    data = resp.json()
+    # Si le format change, mieux vaut une erreur visible qu'un « aucune
+    # nouvelle offre » silencieux.
+    if not isinstance(data, dict) or not isinstance(data.get("result"), list):
+      raise RuntimeError(f"Réponse inattendue de l'API : {str(data)[:300]}")
+    return data["result"]
 
 
 def save_seen_ids(ids):

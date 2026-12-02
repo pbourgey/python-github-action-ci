@@ -1,8 +1,7 @@
 name: Surveillance V.I.E
 
-# Lancement automatique désactivé : depuis le 30/11/2026, l'API Civiweb répond
-# « 403 Ip Forbidden » aux runners GitHub. La surveillance tourne maintenant en
-# local sur Windows (voir README). Lancement manuel toujours possible.
+# Lancement automatique désactivé : la surveillance tourne en local sur Windows
+# (voir README). Lancement manuel toujours possible.
 on:
   workflow_dispatch:
 
