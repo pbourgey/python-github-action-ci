@@ -6,7 +6,9 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import requests
 
-API_URL = "https://civiweb-api-prd.azurewebsites.net/api/Offers/search"
+# Depuis le 30/11/2026, l'ancienne adresse (civiweb-api-prd.azurewebsites.net)
+# répond « 403 Ip Forbidden » : le site passe désormais par celle-ci.
+API_URL = "https://api-mon-vie-via.businessfrance.fr/api/Offers/search"
 API_KEY = os.environ.get(
     "API_KEY", "l+KwpoLPiXlsjxNT/NQ2iOFz8+iuygxAODs9FeAEWYM="
 )
@@ -130,7 +132,12 @@ def main():
 
   resp = requests.post(API_URL, json=PAYLOAD, headers=HEADERS, timeout=20)
   resp.raise_for_status()
-  offers = resp.json().get("result", [])
+  data = resp.json()
+  # Si le format change, mieux vaut un run en échec qu'un « aucune nouvelle
+  # offre » silencieux.
+  if not isinstance(data, dict) or not isinstance(data.get("result"), list):
+    raise RuntimeError(f"Réponse inattendue de l'API : {str(data)[:300]}")
+  offers = data["result"]
 
   new_offers = [o for o in offers if str(o["id"]) not in seen_ids]
 
