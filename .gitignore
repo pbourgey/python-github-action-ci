@@ -216,3 +216,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Surveillance locale (Windows)
+check_offers.log
+check_offers.log.*
+seen_ids.tmp

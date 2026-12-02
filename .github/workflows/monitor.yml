@@ -1,8 +1,9 @@
 name: Surveillance V.I.E
 
+# Lancement automatique désactivé : depuis le 30/11/2026, l'API Civiweb répond
+# « 403 Ip Forbidden » aux runners GitHub. La surveillance tourne maintenant en
+# local sur Windows (voir README). Lancement manuel toujours possible.
 on:
-  schedule:
-    - cron: '23 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
           python-version: '3.11'
 
       - name: Installer les dépendances
-        run: pip install requests
+        run: pip install -r requirements.txt
 
       - name: Exécuter le script
         env:

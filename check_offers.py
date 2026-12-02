@@ -1,10 +1,45 @@
 from datetime import datetime
-import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
+from pathlib import Path
 import smtplib
+import sys
+import time
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import requests
+
+# Chemins relatifs au script : la tâche planifiée Windows ne garantit pas le
+# répertoire courant.
+BASE_DIR = Path(__file__).resolve().parent
+SEEN_FILE = BASE_DIR / "seen_ids.txt"
+ENV_FILE = BASE_DIR / ".env"
+LOG_FILE = BASE_DIR / "check_offers.log"
+
+log = logging.getLogger("check_offers")
+
+
+def load_env_file(path):
+  """Charge les lignes CLE=VALEUR d'un fichier .env.
+
+  Les variables déjà définies dans l'environnement restent prioritaires.
+  """
+  if not path.exists():
+    return
+  with open(path, "r", encoding="utf-8-sig") as f:
+    for line in f:
+      line = line.strip()
+      if not line or line.startswith("#") or "=" not in line:
+        continue
+      key, value = line.split("=", 1)
+      value = value.strip()
+      if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+      os.environ.setdefault(key.strip(), value)
+
+
+load_env_file(ENV_FILE)
 
 API_URL = "https://civiweb-api-prd.azurewebsites.net/api/Offers/search"
 API_KEY = os.environ.get(
@@ -12,13 +47,15 @@ API_KEY = os.environ.get(
 )
 
 # Configuration E-mail
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
+SMTP_HOST = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+SMTP_PORT = int(os.environ.get("SMTP_PORT") or 587)
 SMTP_USER = os.environ.get("SMTP_USER")
 SMTP_PASS = os.environ.get("SMTP_PASS")
-EMAIL_TO = os.environ.get("EMAIL_TO", SMTP_USER)
+EMAIL_TO = os.environ.get("EMAIL_TO") or SMTP_USER
 
-SEEN_FILE = "seen_ids.txt"
+# Au démarrage du PC, le Wi-Fi peut ne pas être encore connecté.
+NETWORK_RETRIES = 5
+NETWORK_RETRY_DELAY = 30  # secondes
 
 PAYLOAD = {
     "limit": 50,
@@ -76,6 +113,22 @@ MONTHS_FR = {
 }
 
 
+def setup_logging():
+  handlers = [
+      RotatingFileHandler(
+          LOG_FILE, maxBytes=500_000, backupCount=1, encoding="utf-8"
+      )
+  ]
+  # Avec pythonw.exe (tâche planifiée sans fenêtre), il n'y a pas de console.
+  if sys.stdout is not None:
+    handlers.append(logging.StreamHandler(sys.stdout))
+  logging.basicConfig(
+      level=logging.INFO,
+      format="%(asctime)s %(levelname)s %(message)s",
+      handlers=handlers,
+  )
+
+
 def format_date(iso_string):
   if not iso_string:
     return "Non précisée"
@@ -85,6 +138,25 @@ def format_date(iso_string):
     return f"{MONTHS_FR[dt.month]} {dt.year}"
   except Exception:
     return iso_string.split("T")[0]
+
+
+def send_mail(subject, body):
+  if not SMTP_USER or not SMTP_PASS:
+    raise RuntimeError(
+        "SMTP_USER / SMTP_PASS manquants : renseigne-les dans le fichier"
+        f" {ENV_FILE}"
+    )
+
+  msg = MIMEMultipart()
+  msg["From"] = SMTP_USER
+  msg["To"] = EMAIL_TO
+  msg["Subject"] = subject
+  msg.attach(MIMEText(body, "plain", "utf-8"))
+
+  with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+    server.starttls()
+    server.login(SMTP_USER, SMTP_PASS)
+    server.send_message(msg)
 
 
 def send_email(new_offers):
@@ -110,45 +182,81 @@ def send_email(new_offers):
       + "\n".join(lines)
   )
 
-  msg = MIMEMultipart()
-  msg["From"] = SMTP_USER
-  msg["To"] = EMAIL_TO
-  msg["Subject"] = subject
-  msg.attach(MIMEText(body, "plain", "utf-8"))
+  send_mail(subject, body)
 
-  with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
-    server.starttls()
-    server.login(SMTP_USER, SMTP_PASS)
-    server.send_message(msg)
+
+def send_test_email():
+  send_mail(
+      "✅ Test surveillance V.I.E",
+      "Bonjour,\n\nLa surveillance des offres V.I.E est bien configurée sur"
+      " ce PC.\nTu recevras un e-mail à chaque nouvelle offre.\n",
+  )
+  log.info("E-mail de test envoyé à %s.", EMAIL_TO)
+
+
+def fetch_offers():
+  for attempt in range(1, NETWORK_RETRIES + 1):
+    try:
+      resp = requests.post(API_URL, json=PAYLOAD, headers=HEADERS, timeout=20)
+    except (requests.ConnectionError, requests.Timeout) as e:
+      if attempt == NETWORK_RETRIES:
+        raise
+      log.warning(
+          "Réseau indisponible (tentative %d/%d) : %s. Nouvel essai dans %d s.",
+          attempt,
+          NETWORK_RETRIES,
+          e,
+          NETWORK_RETRY_DELAY,
+      )
+      time.sleep(NETWORK_RETRY_DELAY)
+      continue
+    resp.raise_for_status()
+    return resp.json().get("result", [])
+
+
+def save_seen_ids(ids):
+  # Écriture atomique : le fichier reste intact si le PC s'éteint pendant
+  # l'écriture.
+  tmp = SEEN_FILE.with_suffix(".tmp")
+  with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+    f.write("\n".join(sorted(ids)))
+  os.replace(tmp, SEEN_FILE)
 
 
 def main():
   seen_ids = set()
-  if os.path.exists(SEEN_FILE):
+  if SEEN_FILE.exists():
     with open(SEEN_FILE, "r", encoding="utf-8") as f:
       seen_ids = set(f.read().splitlines())
 
-  resp = requests.post(API_URL, json=PAYLOAD, headers=HEADERS, timeout=20)
-  resp.raise_for_status()
-  offers = resp.json().get("result", [])
+  offers = fetch_offers()
 
   new_offers = [o for o in offers if str(o["id"]) not in seen_ids]
 
   if new_offers and seen_ids:
-    print(f"{len(new_offers)} nouvelle(s) offre(s) trouvée(s). Envoi du mail...")
+    log.info(
+        "%d nouvelle(s) offre(s) trouvée(s). Envoi du mail...", len(new_offers)
+    )
     send_email(new_offers)
   elif not seen_ids:
-    print(
-        f"Initialisation : {len(offers)} offres enregistrées sans notification."
+    log.info(
+        "Initialisation : %d offres enregistrées sans notification.",
+        len(offers),
     )
   else:
-    print("Aucune nouvelle offre détectée.")
+    log.info("Aucune nouvelle offre détectée (%d offres).", len(offers))
 
   current_ids = {str(o["id"]) for o in offers}
-  updated_ids = seen_ids.union(current_ids)
-  with open(SEEN_FILE, "w", encoding="utf-8") as f:
-    f.write("\n".join(sorted(updated_ids)))
+  save_seen_ids(seen_ids.union(current_ids))
 
 
 if __name__ == "__main__":
-  main()
+  setup_logging()
+  try:
+    if "--test-email" in sys.argv[1:]:
+      send_test_email()
+    else:
+      main()
+  except Exception:
+    log.exception("Échec de la vérification des offres")
+    sys.exit(1)
