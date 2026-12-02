@@ -44,3 +44,34 @@ Le script crée :
   le dossier.
 - Ne pas déplacer le dossier après l'installation (sinon supprimer `.venv` et
   relancer `install_windows.bat` depuis le nouvel emplacement).
+
+## Dépannage
+
+**`Connection unexpectedly closed: timed out` / « serveurs Gmail injoignables »** :
+la connexion à `smtp.gmail.com` est interceptée avant même la vérification du
+mot de passe. Le script essaie déjà les ports 465 (SSL) puis 587 (STARTTLS).
+Si les deux échouent :
+
+- désactiver la **protection e-mail** de l'antivirus (Avast / AVG :
+  « Agent Courrier » ou « Mail Shield », ESET : « Protection du client de
+  messagerie », Kaspersky : « Antivirus Courrier »), puis relancer
+  `install_windows.bat` ;
+- essayer depuis un autre réseau (partage de connexion du téléphone) : les
+  réseaux d'entreprise, d'école ou certains Wi-Fi publics bloquent l'envoi de
+  mails ;
+- couper le VPN s'il y en a un.
+
+Test rapide des deux ports depuis le dossier du dépôt (PowerShell) :
+
+```powershell
+.venv\Scripts\python.exe -c "import smtplib; print(smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=15).noop())"
+.venv\Scripts\python.exe -c "import smtplib; s = smtplib.SMTP('smtp.gmail.com', 587, timeout=15); print(s.noop())"
+```
+
+Chaque ligne doit afficher `(250, ...)`. Pour forcer un port, ajouter
+`SMTP_PORT=465` (ou `587`) dans `.env`.
+
+**`Gmail refuse SMTP_USER / SMTP_PASS`** : il faut un mot de passe
+d'application (<https://myaccount.google.com/apppasswords>), pas le mot de
+passe du compte. L'installeur efface alors `.env` : le relancer pour
+ressaisir les identifiants.

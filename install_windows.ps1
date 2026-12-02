@@ -2,7 +2,8 @@
 <#
   Installe la surveillance des offres V.I.E sur ce PC Windows :
     1. environnement Python local (.venv) avec les dépendances ;
-    2. fichier .env avec les identifiants e-mail (demandés une seule fois) ;
+    2. fichier .env avec les identifiants e-mail (demandés une seule fois)
+       et e-mail de test ;
     3. tâche planifiée « Surveillance VIE » : lancée 1 minute après
        l'ouverture de session, puis toutes les heures tant que le PC est allumé.
 
@@ -82,7 +83,6 @@ Write-Host 'Dépendances installées.'
 
 # 2. Identifiants e-mail -------------------------------------------------------
 Write-Step 'Identifiants e-mail'
-$newEnv = $false
 if (Test-Path $EnvFile) {
   Write-Host "$EnvFile existe déjà : identifiants conservés (supprime-le pour les ressaisir)."
 } else {
@@ -101,18 +101,24 @@ if (Test-Path $EnvFile) {
 
   $lines = @("SMTP_USER=$smtpUser", "SMTP_PASS=$smtpPass", "EMAIL_TO=$emailTo")
   [System.IO.File]::WriteAllLines($EnvFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
-  $newEnv = $true
   Write-Host "Identifiants enregistrés dans $EnvFile"
 }
 
-if ($newEnv) {
-  Write-Step "Envoi d'un e-mail de test"
-  & $VenvPython $Script --test-email
-  if ($LASTEXITCODE -ne 0) {
+Write-Step "Envoi d'un e-mail de test"
+& $VenvPython $Script --test-email
+switch ($LASTEXITCODE) {
+  0 { }
+  2 {
     Remove-Item $EnvFile
-    throw ("L'e-mail de test n'est pas parti (voir l'erreur ci-dessus). " +
-           'Vérifie l''adresse et le mot de passe d''application, puis relance le script.')
+    throw ("Gmail a refusé l'adresse ou le mot de passe d'application (identifiants effacés). " +
+           'Relance le script pour les ressaisir.')
   }
+  3 {
+    throw ("Les serveurs Gmail sont injoignables depuis ce PC (identifiants conservés dans .env). " +
+           "Cause la plus fréquente : la protection e-mail d'un antivirus (Avast, AVG, ESET, Kaspersky...) " +
+           "ou un réseau qui bloque l'envoi de mails. Voir « Dépannage » dans le README.")
+  }
+  default { throw "L'e-mail de test n'est pas parti (voir l'erreur ci-dessus)." }
 }
 
 # 3. Tâche planifiée -----------------------------------------------------------

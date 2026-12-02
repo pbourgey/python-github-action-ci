@@ -48,7 +48,12 @@ API_KEY = os.environ.get(
 
 # Configuration E-mail
 SMTP_HOST = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
-SMTP_PORT = int(os.environ.get("SMTP_PORT") or 587)
+# Sans SMTP_PORT, on essaie 465 (SSL direct) puis 587 (STARTTLS) : certains
+# antivirus ou réseaux interceptent l'un des deux ports.
+SMTP_PORTS = (
+    [int(os.environ["SMTP_PORT"])] if os.environ.get("SMTP_PORT") else [465, 587]
+)
+SMTP_TIMEOUT = 20  # secondes
 SMTP_USER = os.environ.get("SMTP_USER")
 SMTP_PASS = os.environ.get("SMTP_PASS")
 EMAIL_TO = os.environ.get("EMAIL_TO") or SMTP_USER
@@ -140,6 +145,22 @@ def format_date(iso_string):
     return iso_string.split("T")[0]
 
 
+class MailConnectionError(Exception):
+  """Serveur SMTP injoignable (antivirus, pare-feu ou réseau)."""
+
+
+def smtp_connect(port):
+  if port == 465:
+    return smtplib.SMTP_SSL(SMTP_HOST, port, timeout=SMTP_TIMEOUT)
+  server = smtplib.SMTP(SMTP_HOST, port, timeout=SMTP_TIMEOUT)
+  try:
+    server.starttls()
+  except Exception:
+    server.close()
+    raise
+  return server
+
+
 def send_mail(subject, body):
   if not SMTP_USER or not SMTP_PASS:
     raise RuntimeError(
@@ -153,10 +174,26 @@ def send_mail(subject, body):
   msg["Subject"] = subject
   msg.attach(MIMEText(body, "plain", "utf-8"))
 
-  with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
-    server.starttls()
-    server.login(SMTP_USER, SMTP_PASS)
-    server.send_message(msg)
+  errors = []
+  for port in SMTP_PORTS:
+    try:
+      server = smtp_connect(port)
+    except (OSError, smtplib.SMTPException) as e:
+      log.warning("SMTP %s:%d injoignable : %s", SMTP_HOST, port, e)
+      errors.append(f"port {port} : {e}")
+      continue
+    # Une erreur d'identifiants ici ne sert à rien de réessayer sur un autre
+    # port : elle remonte directement.
+    with server:
+      server.login(SMTP_USER, SMTP_PASS)
+      server.send_message(msg)
+    return
+
+  raise MailConnectionError(
+      f"Impossible de joindre {SMTP_HOST} ({' ; '.join(errors)}). La"
+      " protection e-mail d'un antivirus, un pare-feu ou le réseau bloque"
+      " l'envoi."
+  )
 
 
 def send_email(new_offers):
@@ -257,6 +294,16 @@ if __name__ == "__main__":
       send_test_email()
     else:
       main()
+  except smtplib.SMTPAuthenticationError as e:
+    log.error(
+        "Gmail refuse SMTP_USER / SMTP_PASS (mot de passe d'application"
+        " attendu) : %s",
+        e,
+    )
+    sys.exit(2)
+  except MailConnectionError as e:
+    log.error("Échec de l'envoi de l'e-mail : %s", e)
+    sys.exit(3)
   except Exception:
     log.exception("Échec de la vérification des offres")
     sys.exit(1)
